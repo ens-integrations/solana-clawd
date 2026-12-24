@@ -1,9 +1,33 @@
-import { namehash } from './keccak256.js';
+import { namehash, parseAbi, toHex, zeroAddress } from 'viem';
+import { packetToBytes } from 'viem/ens';
+
+import { client } from './_client.js';
 
 export const config = { runtime: 'edge' };
 
-const ETH_RPC = 'https://eth.llamarpc.com';
-const ENS_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
+// Mainnet deployments: https://docs.ens.domains/learn/deployments
+const ETH_REGISTRAR = '0xD6D8369e55c94Ae8AFA714E6cF7AB5bE54D5CC81';
+const UNIVERSAL_HELPER = '0x46AE127D14683Ac74eF151e46ae2117A1A25C676';
+const ENS_V1_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
+
+/** Owner in ENSv2, or in the ENSv1 registry for names that have not migrated yet */
+async function getOwner(name: string): Promise<string | undefined> {
+  const v2Owner = await client.readContract({
+    address: UNIVERSAL_HELPER,
+    abi: parseAbi(['function findExactOwner(bytes name) view returns (address)']),
+    functionName: 'findExactOwner',
+    args: [toHex(packetToBytes(name))],
+  });
+  if (v2Owner !== zeroAddress) return v2Owner;
+
+  const v1Owner = await client.readContract({
+    address: ENS_V1_REGISTRY,
+    abi: parseAbi(['function owner(bytes32 node) view returns (address)']),
+    functionName: 'owner',
+    args: [namehash(name)],
+  });
+  return v1Owner === zeroAddress ? undefined : v1Owner;
+}
 
 function isValidName(name: string): boolean {
   return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name);
@@ -62,47 +86,22 @@ export default async function handler(req: Request) {
       availability.sol = { available: true, fullName: `${cleanName}.sol` };
     }
 
-    // Check .eth availability via ENS registry
+    // Check .eth availability via the ENSv2 ETH Registrar
     try {
       if (cleanName.length < 3) {
         // ENS names < 3 chars are not registrable
         availability.eth = { available: false, fullName: `${cleanName}.eth` };
       } else {
         const fullName = `${cleanName}.eth`;
-        const node = namehash(fullName);
-
-        // Query ENS registry for resolver — if no resolver, name is available
-        const resolverResp = await fetch(ETH_RPC, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0', id: 1, method: 'eth_call',
-            params: [{ to: ENS_REGISTRY, data: '0x0178b8bf' + node.slice(2) }, 'latest'],
-          }),
+        const available = await client.readContract({
+          address: ETH_REGISTRAR,
+          abi: parseAbi(['function isAvailable(string label) view returns (bool)']),
+          functionName: 'isAvailable',
+          args: [cleanName],
         });
-        const resolverJson = await resolverResp.json();
-        const resolverResult = resolverJson.result;
-
-        const isZero = !resolverResult || resolverResult === '0x' + '0'.repeat(64);
-        if (isZero) {
-          availability.eth = { available: true, fullName };
-        } else {
-          // Has resolver — name is taken. Try to get the owner.
-          const ownerResp = await fetch(ETH_RPC, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              jsonrpc: '2.0', id: 2, method: 'eth_call',
-              params: [{ to: ENS_REGISTRY, data: '0x02571be3' + node.slice(2) }, 'latest'],
-            }),
-          });
-          const ownerJson = await ownerResp.json();
-          const ownerResult = ownerJson.result;
-          const ownerAddr = ownerResult && ownerResult !== '0x' + '0'.repeat(64)
-            ? '0x' + ownerResult.slice(26)
-            : undefined;
-          availability.eth = { available: false, fullName, owner: ownerAddr };
-        }
+        availability.eth = available
+          ? { available, fullName }
+          : { available, fullName, owner: await getOwner(fullName) };
       }
     } catch {
       availability.eth = { available: false, fullName: `${cleanName}.eth` };
