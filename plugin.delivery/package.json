@@ -29,7 +29,8 @@
   },
   "dependencies": {
     "@solana-clawd/chat-plugins-gateway": "workspace:*",
-    "@solana-clawd/plugin-sdk": "workspace:*"
+    "@solana-clawd/plugin-sdk": "workspace:*",
+    "viem": "^2.48.11"
   },
   "devDependencies": {
     "@types/fs-extra": "^11.0.4",

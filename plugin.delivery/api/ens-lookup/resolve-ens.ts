@@ -1,9 +1,6 @@
-import { namehash } from './keccak256.js';
+import { client } from './_client.js';
 
 export const config = { runtime: 'edge' };
-
-const ETH_RPC = 'https://eth.llamarpc.com';
-const ENS_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
 
 function isBase58Address(addr: string): boolean {
   const base58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
@@ -72,61 +69,18 @@ export default async function handler(req: Request) {
     if (trimmed.endsWith('.eth') || !trimmed.includes('.')) {
       const fullName = trimmed.endsWith('.eth') ? trimmed : `${trimmed}.eth`;
 
-      // Use eth_call to resolve via ENS universal resolver
-      // Universal Resolver address on mainnet
-      const UNIVERSAL_RESOLVER = '0xce01f8eee7E479C928F8919abD53E553a36CeF67';
-
       try {
-        // Encode resolve(bytes,bytes) call — use a simpler approach via public API
-        // For v1, use a well-known ENS resolution endpoint
-        const response = await fetch(ETH_RPC, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'eth_call',
-            params: [{
-              to: ENS_REGISTRY,
-              data: '0x0178b8bf' + namehash(fullName).slice(2),
-            }, 'latest'],
-          }),
-        });
-        const json = await response.json();
-        const resolver = json.result;
+        // Resolve via the ENS Universal Resolver
+        const address = await client.getEnsAddress({ name: fullName });
 
-        if (resolver && resolver !== '0x' + '0'.repeat(64)) {
-          const resolverAddr = '0x' + resolver.slice(26);
-          // Call addr(bytes32) on resolver
-          const addrRes = await fetch(ETH_RPC, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              jsonrpc: '2.0',
-              id: 2,
-              method: 'eth_call',
-              params: [{
-                to: resolverAddr,
-                data: '0x3b3b57de' + namehash(fullName).slice(2),
-              }, 'latest'],
-            }),
+        if (address) {
+          const resolver = await client.getEnsResolver({ name: fullName });
+          return new Response(JSON.stringify({
+            success: true,
+            data: { name: fullName, address, chain: 'ethereum', resolver },
+          }), {
+            headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
           });
-          const addrJson = await addrRes.json();
-          const address = addrJson.result;
-
-          if (address && address !== '0x' + '0'.repeat(64)) {
-            return new Response(JSON.stringify({
-              success: true,
-              data: {
-                name: fullName,
-                address: '0x' + address.slice(26),
-                chain: 'ethereum',
-                resolver: resolverAddr,
-              },
-            }), {
-              headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' },
-            });
-          }
         }
 
         return new Response(JSON.stringify({
