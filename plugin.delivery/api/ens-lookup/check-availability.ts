@@ -10,6 +10,9 @@ const ETH_REGISTRAR = '0xD6D8369e55c94Ae8AFA714E6cF7AB5bE54D5CC81';
 const UNIVERSAL_HELPER = '0x46AE127D14683Ac74eF151e46ae2117A1A25C676';
 const ENS_V1_REGISTRY = '0x00000000000C2E074eC69A0dFb2997BA6C7d2e1e';
 
+// The contract reads below pass `authorizationList: undefined` because viem's types require
+// the key when strictNullChecks is off, as it is in this project's tsconfig.
+
 /** Owner in ENSv2, or in the ENSv1 registry for names that have not migrated yet */
 async function getOwner(name: string): Promise<string | undefined> {
   const v2Owner = await client.readContract({
@@ -17,6 +20,7 @@ async function getOwner(name: string): Promise<string | undefined> {
     abi: parseAbi(['function findExactOwner(bytes name) view returns (address)']),
     functionName: 'findExactOwner',
     args: [toHex(packetToBytes(name))],
+    authorizationList: undefined,
   });
   if (v2Owner !== zeroAddress) return v2Owner;
 
@@ -25,6 +29,7 @@ async function getOwner(name: string): Promise<string | undefined> {
     abi: parseAbi(['function owner(bytes32 node) view returns (address)']),
     functionName: 'owner',
     args: [namehash(name)],
+    authorizationList: undefined,
   });
   return v1Owner === zeroAddress ? undefined : v1Owner;
 }
@@ -98,6 +103,7 @@ export default async function handler(req: Request) {
           abi: parseAbi(['function isAvailable(string label) view returns (bool)']),
           functionName: 'isAvailable',
           args: [cleanName],
+          authorizationList: undefined,
         });
         availability.eth = available
           ? { available, fullName }
